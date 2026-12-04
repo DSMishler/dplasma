@@ -36,7 +36,7 @@ int main(int argc, char ** argv)
     iparam_default_ibnbmb(iparam, 0, 200, 200);
 
     // create the output file now
-    FILE *f = fopen("output_data/PCC_output.csv", "w");
+    FILE *f = fopen("PCC_output.bytes", "w");
     fclose(f);
     // and timing files
     f = fopen("timing_data/compute_begin.txt", "w");

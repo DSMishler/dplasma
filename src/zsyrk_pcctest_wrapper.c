@@ -85,7 +85,6 @@ dplasma_zsyrk_pcctest_New( dplasma_enum_t uplo,
                    dplasma_complex64_t beta,
                    parsec_tiled_matrix_t* C)
 {
-    printf("PARSEC wrapper running ('New' func)\n");
     parsec_taskpool_t* tp;
 
     if ( uplo == dplasmaLower ) {

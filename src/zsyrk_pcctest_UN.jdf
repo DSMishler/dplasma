@@ -126,10 +126,10 @@ BODY
     }
 
 
-    // int ldam = BLKLDD( descA, m ); // TODO: ldam or ldan? Likewise in preprocess
+    int ldam = BLKLDD( descA, m ); // TODO: ldam or ldan? Likewise in preprocess
     // int ldan = BLKLDD( descA, n ); // TODO: ldam or ldan? Likewise in preprocess
     int tempnn = (n == descA->nt-1) ? descA->n - n*descA->nb : descA->nb;
-    int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
+    int tempkn = (k == descA->nt-1) ? descA->m - k*descA->nb : descA->nb;
     // printf("PCC load n=%d, k=%d, ldam=%d ldan=%d\n", n, k, ldam, ldan);
     // printf("do we have descA->mt & nt? %d %d\n", descA->mt, descA->nt);
     // printf("PCC load tempnn=%d, tempkn=%d\n", tempnn, tempkn);
@@ -164,14 +164,36 @@ BODY
     
     f = fopen("PCC_data.bytes", "r");
     int fd = fileno(f);
-    long int init_offset = (descA->n*n*descA->mb + k*tempnn*descA->nb);
-    // total number of columns in descA times my tile * number of rows per tile
-    // plus my column tile times number of elements per column tile in my row
-    // pread(fd, &(((dplasma_complex64_t*)A)[init_offset]), tempnn*tempkn*8, 0);
-    // actually that won't work because A is the dest and it's set per MPI rank!
-    // alternatively:
-    pread(fd, A, tempnn*tempkn*8, init_offset*8);
+
+    long int init_offset;
+    long int j_offset;
+    long int read_offset;
+
+    int j;
+    // read in each column into our tile of A.
+    // note: the entire matrix is assumed to be stored in column-major form.
+    // this means we can simply pread a full tempnn doubles in
+    for(j = 0; j < tempkn; j++)
+    {
+        init_offset = (k*descA->mb*descA->n + n*descA->nb);
+        // k tiles over, which is descA->n*descA->mb elements
+        // and just n*descA->nb elements down
+        j_offset = j*descA->n;
+        read_offset = 8*(init_offset+j_offset);
+        pread(fd, &(((dplasma_complex64_t*)A)[j*ldam]), tempnn*8, read_offset);
+    }
     fclose(f);
+
+    // f = fopen("PCC_data.bytes", "r");
+    // int fd = fileno(f);
+    // long int init_offset = (descA->n*n*descA->mb + k*tempnn*descA->nb);
+    // // total number of columns in descA times my tile * number of rows per tile
+    // // plus my column tile times number of elements per column tile in my row
+    // // pread(fd, &(((dplasma_complex64_t*)A)[init_offset]), tempnn*tempkn*8, 0);
+    // // actually that won't work because A is the dest and it's set per MPI rank!
+    // // alternatively:
+    // pread(fd, A, tempnn*tempkn*8, init_offset*8);
+    // fclose(f);
 
 
     // printf("Load A! This should load A(%d,%d)\n", n, k);
@@ -209,7 +231,7 @@ PCC_preprocess_Ap0(n, k) [profile = off]
              <- (k >  0) ? C PCC_preprocess_Ap0(n,k-1)
              -> (k != descA->nt-1) ? C PCC_preprocess_Ap0(n,k+1)
              -> (k == descA->nt-1) ? C PCC_calc_std(n,n)
-  CTL   pass -> (k == descA->nt-1) ? pass PCC_preprocess_Ap1(n,0..descA->nt-1) // TODO: might be not needed because of the calc std step.
+  // CTL   pass -> (k == descA->nt-1) ? pass PCC_preprocess_Ap1(n,0..descA->nt-1) // TODO: might be not needed because of the calc std step.
 
 BODY
 {
@@ -239,9 +261,10 @@ BODY
 
     if (k == 0)
     {
-        for (i = 0; i < tempnn * 2; i++) // clear out C matrix
+        for (i = 0; i < tempnn; i++) // clear out C matrix
         {
             ((dplasma_complex64_t *)C)[i] = 0;
+            ((dplasma_complex64_t *)C)[i+1*ldan] = 0;
         }
     }
 
@@ -276,7 +299,7 @@ PCC_preprocess_Ap1(n, k) [profile = off]
              -> A zgemm_in_data_A0(n,k) // TODO: this appears to over-give the data by giving to tasks that don't exist
              -> B zgemm_in_data_A1(n,k)
   READ  C    <- C PCC_calc_std(n,n)
-  CTL   pass <- pass PCC_preprocess_Ap0(n, descA->nt-1)
+  // CTL   pass <- pass PCC_preprocess_Ap0(n, descA->nt-1)
 
 BODY
 {
@@ -295,7 +318,7 @@ BODY
             /* r = (r-mean(R)) / std(R) / sqrt(len(R)) */
             ((dplasma_complex64_t*)A)[i+j*ldan] =
                ( ((dplasma_complex64_t *)A)[i+j*ldan] - ((dplasma_complex64_t *)C)[i] ) /
-               ( ((dplasma_complex64_t *)C)[i+1*ldan] ) / sqrt( descA->ln );
+               ( ((dplasma_complex64_t *)C)[i+1*ldan] ) / sqrt( descA->n );
             /* printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
                 ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]); */
         }
@@ -501,17 +524,13 @@ BODY
     // fclose(f);
 
     FILE *f;
-    int i, j;
-    f = fopen("output_data/PCC_output.csv", "r+");
-    int fd = fileno(f);
-
-    // one "line" is 7 times the tilesize
-    // +0.000,-0.876,+0.987,-0.111,...
-    // 1234567123456712345671234567
-    char *s_tofile;
+    int j;
+    int fd;
     long int file_offset;
-    s_tofile = malloc(7*tempnn+1); // one more for string terminator
 
+
+    f = fopen("PCC_output.bytes", "r+");
+    fd = fileno(f);
 
     // now, we'll be getting the UPPER triangle with the tiles we have,
     // but I'll be writing it TRANSPOSED to the LOWER triangle because
@@ -524,54 +543,109 @@ BODY
     for(j = 0; j < tempmm; j++)
     {
         // printf("n=%d, k=%d, j=%d\n", n, k, j);
-        s_tofile[0] = '\0';
+        int write_doubles;
 
-        if(n != k)
+        // TODO: careful, we aren't guaranteed that all tiles are square
+        if (n != k)
         {
-            // TODO: careful, we aren't guaranteed that all tiles are square
-            // then write everything
-            for(i = 0; i < tempnn-1; i++)
-            {
-                sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-            }
+            write_doubles = tempnn;
         }
         else
         {
-            // n == k, so we only write up to the diagonal, where i == j
-            for(i = 0; i < j; i++)
-            {
-                sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-            }
+            // n == k
+            write_doubles = j+1;
         }
-        // last one (we intentionally used bounds minus 1 up above)
-        sprintf(s_tofile+7*i, "%+.3lf", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-        if (n == k)
-        {
-            sprintf(s_tofile+7*i+6, "\n");
-        }
-        else
-        {
-            sprintf(s_tofile+7*i+6, ",");
-        }
-        i++;
 
         long int which_col = (descC->nb*k+j); // this is which col in C
         // descC->nb*k gives me which col I started on, then add j to
         // get current col (would be column in the tile, but remember
         // we transposed) and want this to be a row in the file
 
-        file_offset = 7*( (((which_col)*(which_col+1))/2) + descC->mb*n);
+        file_offset = 8*( (((which_col)*(which_col+1))/2) + descC->mb*n);
         // using the triangle (n)(n+1)/2 to get offset up to my row,
         // then just adding descC->nb*k to get which column I'd be on
 
-        // printf("writing of length %d to offset entry %ld\n", i, file_offset/7);
-
-        pwrite(fd, s_tofile, 7*i, file_offset);
+        pwrite(fd, &(((dplasma_complex64_t*)C)[j*ldcn]), write_doubles*8, file_offset);
+        // int i;
+        // for(i = 0; i < write_doubles; i++)
+        // {
+            // printf("C[%d,%d]=%+0.3lf ", i, j, ((dplasma_complex64_t*)C)[i+j*ldcn]);
+        // }
+        // printf("\n");
     }
 
-    free(s_tofile);
-
     fclose(f);
+
+
+    // f = fopen("output_data/PCC_output.csv", "r+");
+    // fd = fileno(f);
+
+    // // one "line" is 7 times the tilesize
+    // // +0.000,-0.876,+0.987,-0.111,...
+    // // 1234567123456712345671234567
+    // char *s_tofile;
+    // s_tofile = malloc(7*tempnn+1); // one more for string terminator
+
+
+    // // now, we'll be getting the UPPER triangle with the tiles we have,
+    // // but I'll be writing it TRANSPOSED to the LOWER triangle because
+    // // that's easier with a file
+    // // [[i=0,j=0], [i=0,j=1],
+    // //  [i=1,j=0], [i=1,j=1]]
+    // // And note: dplasma is column-major, so just iterating through i gets you
+    // // the column, but we'll write it as a row
+
+    // for(j = 0; j < tempmm; j++)
+    // {
+    //     // printf("n=%d, k=%d, j=%d\n", n, k, j);
+    //     s_tofile[0] = '\0';
+
+    //     if(n != k)
+    //     {
+    //         // TODO: careful, we aren't guaranteed that all tiles are square
+    //         // then write everything
+    //         for(i = 0; i < tempnn-1; i++)
+    //         {
+    //             sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
+    //         }
+    //     }
+    //     else
+    //     {
+    //         // n == k, so we only write up to the diagonal, where i == j
+    //         for(i = 0; i < j; i++)
+    //         {
+    //             sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
+    //         }
+    //     }
+    //     // last one (we intentionally used bounds minus 1 up above)
+    //     sprintf(s_tofile+7*i, "%+.3lf", ((dplasma_complex64_t*)C)[i+j*ldcn]);
+    //     if (n == k)
+    //     {
+    //         sprintf(s_tofile+7*i+6, "\n");
+    //     }
+    //     else
+    //     {
+    //         sprintf(s_tofile+7*i+6, ",");
+    //     }
+    //     i++;
+
+    //     long int which_col = (descC->nb*k+j); // this is which col in C
+    //     // descC->nb*k gives me which col I started on, then add j to
+    //     // get current col (would be column in the tile, but remember
+    //     // we transposed) and want this to be a row in the file
+
+    //     file_offset = 7*( (((which_col)*(which_col+1))/2) + descC->mb*n);
+    //     // using the triangle (n)(n+1)/2 to get offset up to my row,
+    //     // then just adding descC->nb*k to get which column I'd be on
+
+    //     // printf("writing of length %d to offset entry %ld\n", i, file_offset/7);
+
+    //     pwrite(fd, s_tofile, 7*i, file_offset);
+    // }
+
+    // free(s_tofile);
+
+    // fclose(f);
 
 
 
@@ -645,18 +719,19 @@ BODY
          // ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]);
     // }
     // calculate std
+    printf("n is %d here", descA->n);
     for(i = 0; i < tempnn; i++)
     {
         // get the expectation values
-        ((dplasma_complex64_t *)C)[i] = ((dplasma_complex64_t *)C)[i]/descA->ln;
-        ((dplasma_complex64_t *)C)[i+ldan] = ((dplasma_complex64_t *)C)[i+ldan]/descA->ln;
+        ((dplasma_complex64_t *)C)[i] = ((dplasma_complex64_t *)C)[i]/descA->n;
+        ((dplasma_complex64_t *)C)[i+1*ldan] = ((dplasma_complex64_t *)C)[i+ldan]/descA->n;
         // std = sqrt(E(a^2) - E(a)^2)
-        ((dplasma_complex64_t *)C)[i+ldan] =
-            sqrt(((dplasma_complex64_t *)C)[i+ldan] -
+        ((dplasma_complex64_t *)C)[i+1*ldan] =
+            sqrt(((dplasma_complex64_t *)C)[i+1*ldan] -
             ((dplasma_complex64_t *)C)[i] * ((dplasma_complex64_t *)C)[i]);
     }
     // print loop
-    // for(i = 0; i < tempnn*0; i++)
+    // for(i = 0; i < tempnn*1; i++)
     // {
         // printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
          // ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]);
