@@ -40,7 +40,6 @@ zsyrk_pcctest(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n),
 
 BODY
 {
-    printf("zsyrk n=%d,m=%d,k=%d\n",n,n,k);
     if (k == 0)
     {
         FILE *ft;
@@ -67,7 +66,6 @@ BODY
     CORE_zsyrk(uplo, trans, tempnn, tempkn,
                alpha, A /* descA(n,k) */, ldam,
                zbeta, C /* descC(n,n) */, ldcn );
-    // printf("This is PCCTEST zsyrk zsyrk! (%d, %d, %d)\n", n, n, k);
     // ((dplasma_complex64_t *)C)[0] = 2.0; // signal of victory
     if (k == descA->nt-1)
     {
@@ -110,8 +108,6 @@ RW A <- descA(n,k)
 
 BODY
 {
-    if(n==0 && k==0)
-        printf("A stats: descA->n=%d,descA->m=%d\n", descA->n, descA->m);
     if (1) // always do this
     {
         FILE *ft;
@@ -133,8 +129,6 @@ BODY
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
     FILE *f;
     
-    // printf("address of A for n=%d,k=%d in load: %lu\n", n, k, (long unsigned int)A);
-
     f = fopen("PCC_data.bytes", "r");
     int fd = fileno(f);
 
@@ -147,9 +141,6 @@ BODY
     // note: the entire matrix is assumed to be stored in column-major form.
     // this means we can simply pread a full tempnn doubles in
 
-    // sanity check:
-    off_t pos = lseek(fd, 0, SEEK_CUR);
-    printf("offset for n=%d,k=%d: %jd\n", n, k, (intmax_t)pos);
     init_offset = (k*descA->nb*descA->m + n*descA->mb);
     for(j = 0; j < tempkn; j++)
     {
@@ -158,9 +149,6 @@ BODY
         j_offset = j*descA->m;
         read_offset = 8*(init_offset+j_offset);
         pread(fd, &(((dplasma_complex64_t*)A)[j*ldam]), tempnn*8, read_offset);
-        // printf("%d,%d: %d bytes from offset %ld\n", n, k, tempnn*8, read_offset);
-        // printf("%d,%d:with fd=%d and read bytes/requested=%d/%d\n", n, k, fd, read_bytes, tempnn*8);
-        // printf("%d,%d: A[%d]=%lf\n",n, k, j*ldam,((dplasma_complex64_t*)A)[j*ldam]);
     }
     fclose(f);
 
@@ -201,7 +189,6 @@ PCC_preprocess_Ap0(n, k) [profile = off]
 
 BODY
 {
-    // printf("preprocess part 0 n=%d k=%d\n", n, k);
     /* set the first column of C to be the sum of all values in that row of A */
     /* set the second column of C to be the sum of all squared values */
     /* Add to C as we get started */
@@ -209,8 +196,6 @@ BODY
     int ldcn = BLKLDD( descC, n );
     int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
-
-    printf("address of A for n=%d,k=%d in AP0: %lu\n", n, k, (long unsigned int)A);
 
     int i, j;
     if (1) //always do this, don't just do when k==0
@@ -239,7 +224,6 @@ BODY
 
     // note: we go over j in the outer loop to be more friendly to the
     // column-major storage of A
-    // printf("preprocess n=%d,k=%d:\n", n, k);
     for (j = 0; j < tempkn; j++)
     {
         for (i = 0; i < tempnn; i++)
@@ -248,10 +232,6 @@ BODY
             ((dplasma_complex64_t*)C)[i+1*ldcn] +=
                 (((dplasma_complex64_t *)A)[i+j*ldam]) *
                 (((dplasma_complex64_t *)A)[i+j*ldam]);
-            // printf("  n=%d,k=%d,i=%d,j=%d:\n", n, k, i, j);
-            // printf("    A[%d] = %lf\n", i+j*ldam, ((dplasma_complex64_t*)A)[i+j*ldam]);
-            // printf("    C[%d] = %lf\n", i, ((dplasma_complex64_t*)C)[i]);
-            // printf("    C[%d] = %lf\n", i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
         }
     }
 }
@@ -277,7 +257,6 @@ PCC_preprocess_Ap1(n, k) [profile = off]
 BODY
 {
     /* set every element in row R to be r<-(r-mean(R))/std(R)/sqrt(len(R)) */
-    printf("preprocess part 1 n=%d k=%d\n", n, k);
     int ldam = BLKLDD( descA, m );
     int ldcn = BLKLDD( descA, n );
     int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
@@ -355,7 +334,6 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_NB(descC, n), CLEA
 
 BODY
 {
-    printf("zgemm n=%d,m=%d,k=%d\n",n,m,k);
     if (k == 0)
     {
         FILE *ft;
@@ -378,7 +356,6 @@ BODY
     dplasma_complex64_t zbeta = (k==0) ? beta : (dplasma_complex64_t)1.;
     int ldcn = BLKLDD( descC, n );
 
-    // printf("This is PCCTEST zsyrk gemm! (%d, %d, %d)\n", n, m, k);
     printlog("CORE_zgemm(%d, %d, %d)\n"
              "\t(trans, dplasmaTrans, tempnn, tempmm, tempkn, zalpha, A(%d,%d)[%p], ldan, A(%d,%d)[%p], ldam, zbeta, C(%d,%d)[%p], ldcn)\n",
              n, m, k, n, k, A, m, k, B, n, m, C);
@@ -461,7 +438,6 @@ zsyrk_write_C(n, k) [profile = off]
 
 BODY
 {
-    printf("output n=%d,k=%d\n", n, k);
     if (1) // always do this
     {
         FILE *ft;
@@ -563,8 +539,6 @@ PCC_grab_C(n, k) [profile = off]
 BODY
 {
     /* empty */
-    // printf("grab C n=%d k=%d\n", n, k);
-    // printf("grab C note: n could get to=%d\n", descC->nt-1);
 }
 END
 
@@ -589,19 +563,15 @@ BODY
 
     int i;
     // calculate std
-    printf("calculate std for n=%d,%d\n",n,n);
     for(i = 0; i < tempnn; i++)
     {
         // get the expectation values
         ((dplasma_complex64_t *)C)[i] = ((dplasma_complex64_t *)C)[i]/descA->n;
         ((dplasma_complex64_t *)C)[i+1*ldcn] = ((dplasma_complex64_t *)C)[i+ldcn]/descA->n;
-        // printf("E(x) here:   C[%d]=%lf\n",i, ((dplasma_complex64_t*)C)[i]);
-        // printf("E(x^2) here: C[%d]=%lf\n",i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
         // std = sqrt(E(a^2) - E(a)^2)
         ((dplasma_complex64_t *)C)[i+1*ldcn] =
             sqrt(((dplasma_complex64_t *)C)[i+1*ldcn] -
             ((dplasma_complex64_t *)C)[i] * ((dplasma_complex64_t *)C)[i]);
-        // printf("stdev here:  C[%d]=%lf\n",i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
     }
 }
 END
