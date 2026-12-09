@@ -26,7 +26,7 @@ descC     [type = "parsec_tiled_matrix_t*"]
  *******************************************************************/
 zsyrk_pcctest(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n), CLEAN_NB(descA, k)); %} ]
   /* Execution Space */
-  n = 0..(descC->nt-1)
+  n = 0..(descC->mt-1)
   k = 0..(descA->nt-1)
 
   /* Locality */
@@ -40,6 +40,7 @@ zsyrk_pcctest(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n),
 
 BODY
 {
+    printf("zsyrk n=%d,m=%d,k=%d\n",n,n,k);
     if (k == 0)
     {
         FILE *ft;
@@ -56,7 +57,7 @@ BODY
     }
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n-(k*descA->nb)) : descA->nb;
-    int ldan = BLKLDD( descA, n );
+    int ldam = BLKLDD( descA, m );
     dplasma_complex64_t zbeta = (k==0) ? beta : ((dplasma_complex64_t)1.);
     int ldcn = BLKLDD( descC, n );
 
@@ -64,7 +65,7 @@ BODY
              "\t(uplo, trans, tempnn=%d, tempkn=%d, alpha, A(%d,%d)[%p], ldan=%d, zbeta, C(%d,%d)[%p], ldcn=%d)\n",
              n, k, tempnn, tempkn, n, k, A, ldan, n, n, C, ldcn );
     CORE_zsyrk(uplo, trans, tempnn, tempkn,
-               alpha, A /* descA(n,k) */, ldan,
+               alpha, A /* descA(n,k) */, ldam,
                zbeta, C /* descC(n,n) */, ldcn );
     // printf("This is PCCTEST zsyrk zsyrk! (%d, %d, %d)\n", n, n, k);
     // ((dplasma_complex64_t *)C)[0] = 2.0; // signal of victory
@@ -109,6 +110,8 @@ RW A <- descA(n,k)
 
 BODY
 {
+    if(n==0 && k==0)
+        printf("A stats: descA->n=%d,descA->m=%d\n", descA->n, descA->m);
     if (1) // always do this
     {
         FILE *ft;
@@ -116,7 +119,7 @@ BODY
         int ftd = fileno(ft);
         struct timeval t;
         gettimeofday(&t, NULL);
-        int which_entry=(n*descA->nt-1)+k;
+        int which_entry=(n*descA->mt)+k;
         char timing_infobuf[64];
         int entrylen=2+4+3+4+1+10+1+6+1;
         sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
@@ -125,43 +128,13 @@ BODY
 
     }
 
-
-    int ldam = BLKLDD( descA, m ); // TODO: ldam or ldan? Likewise in preprocess
-    // int ldan = BLKLDD( descA, n ); // TODO: ldam or ldan? Likewise in preprocess
-    int tempnn = (n == descA->nt-1) ? descA->n - n*descA->nb : descA->nb;
-    int tempkn = (k == descA->nt-1) ? descA->m - k*descA->nb : descA->nb;
-    // printf("PCC load n=%d, k=%d, ldam=%d ldan=%d\n", n, k, ldam, ldan);
-    // printf("do we have descA->mt & nt? %d %d\n", descA->mt, descA->nt);
-    // printf("PCC load tempnn=%d, tempkn=%d\n", tempnn, tempkn);
-    // printf("do we have descA->lm & ln? %d %d\n", descA->lm, descA->ln);
+    int ldam = BLKLDD( descA, m );
+    int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
+    int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
     FILE *f;
-
-    // char fname[100];
-    // sprintf(fname, "split_input_data/split_sample_%d_%d.csv", n, k);
     
-    // f = fopen(fname, "r");
-    // if (f == NULL)
-    // {
-        // printf("ERROR: failed to load '%s'\n", fname);
-    // }
-    // int i, j;
-    // int fsfrv;
-    // for(i = 0; i < tempnn; i++)
-    // {
-        // for(j = 0; j < tempkn; j++)
-        // {
-            // fsfrv = fscanf(f, "%lf,", (&(((dplasma_complex64_t*)A)[i+ldam*j])));
-        // }
-    // }
-    // if (fsfrv == 0)
-    // {
-        // ; // keep compilers happy
-    // }
-    // for(i = 0; i < 300; i += 77)
-        // printf("TESTING: A[%d] = %lf\n", i, ((dplasma_complex64_t*)A)[i]);
-    // fclose(f);
+    // printf("address of A for n=%d,k=%d in load: %lu\n", n, k, (long unsigned int)A);
 
-    
     f = fopen("PCC_data.bytes", "r");
     int fd = fileno(f);
 
@@ -173,30 +146,24 @@ BODY
     // read in each column into our tile of A.
     // note: the entire matrix is assumed to be stored in column-major form.
     // this means we can simply pread a full tempnn doubles in
+
+    // sanity check:
+    off_t pos = lseek(fd, 0, SEEK_CUR);
+    printf("offset for n=%d,k=%d: %jd\n", n, k, (intmax_t)pos);
+    init_offset = (k*descA->nb*descA->m + n*descA->mb);
     for(j = 0; j < tempkn; j++)
     {
-        init_offset = (k*descA->mb*descA->n + n*descA->nb);
-        // k tiles over, which is descA->n*descA->mb elements
-        // and just n*descA->nb elements down
-        j_offset = j*descA->n;
+        // k tiles over, which is descA->m*descA->nb elements per tile over
+        // and just n*descA->mb elements down
+        j_offset = j*descA->m;
         read_offset = 8*(init_offset+j_offset);
         pread(fd, &(((dplasma_complex64_t*)A)[j*ldam]), tempnn*8, read_offset);
+        // printf("%d,%d: %d bytes from offset %ld\n", n, k, tempnn*8, read_offset);
+        // printf("%d,%d:with fd=%d and read bytes/requested=%d/%d\n", n, k, fd, read_bytes, tempnn*8);
+        // printf("%d,%d: A[%d]=%lf\n",n, k, j*ldam,((dplasma_complex64_t*)A)[j*ldam]);
     }
     fclose(f);
 
-    // f = fopen("PCC_data.bytes", "r");
-    // int fd = fileno(f);
-    // long int init_offset = (descA->n*n*descA->mb + k*tempnn*descA->nb);
-    // // total number of columns in descA times my tile * number of rows per tile
-    // // plus my column tile times number of elements per column tile in my row
-    // // pread(fd, &(((dplasma_complex64_t*)A)[init_offset]), tempnn*tempkn*8, 0);
-    // // actually that won't work because A is the dest and it's set per MPI rank!
-    // // alternatively:
-    // pread(fd, A, tempnn*tempkn*8, init_offset*8);
-    // fclose(f);
-
-
-    // printf("Load A! This should load A(%d,%d)\n", n, k);
     if (1) // always do this
     {
         struct timeval t;
@@ -204,7 +171,7 @@ BODY
         FILE *ft;
         ft = fopen("timing_data/input_end.txt", "r+");
         int ftd = fileno(ft);
-        int which_entry=(n*descA->nt-1)+k;
+        int which_entry=(n*descA->mt)+k;
         char timing_infobuf[64];
         int entrylen=2+4+3+4+1+10+1+6+1;
         sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
@@ -219,7 +186,7 @@ END
  *******************************************************************/
 PCC_preprocess_Ap0(n, k) [profile = off]
   /* Execution Space */
-  n = 0..(descC->nt-1)
+  n = 0..(descA->mt-1)
   k = 0..(descA->nt-1)
 
   /* Locality */
@@ -231,7 +198,6 @@ PCC_preprocess_Ap0(n, k) [profile = off]
              <- (k >  0) ? C PCC_preprocess_Ap0(n,k-1)
              -> (k != descA->nt-1) ? C PCC_preprocess_Ap0(n,k+1)
              -> (k == descA->nt-1) ? C PCC_calc_std(n,n)
-  // CTL   pass -> (k == descA->nt-1) ? pass PCC_preprocess_Ap1(n,0..descA->nt-1) // TODO: might be not needed because of the calc std step.
 
 BODY
 {
@@ -239,9 +205,12 @@ BODY
     /* set the first column of C to be the sum of all values in that row of A */
     /* set the second column of C to be the sum of all squared values */
     /* Add to C as we get started */
-    int ldan = BLKLDD( descA, n );
-    int tempnn = (n == descA->nt-1) ? descA->n - n*descA->nb : descA->nb;
+    int ldam = BLKLDD( descA, m );
+    int ldcn = BLKLDD( descC, n );
+    int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
+
+    printf("address of A for n=%d,k=%d in AP0: %lu\n", n, k, (long unsigned int)A);
 
     int i, j;
     if (1) //always do this, don't just do when k==0
@@ -251,7 +220,7 @@ BODY
         int ftd = fileno(ft);
         struct timeval t;
         gettimeofday(&t, NULL);
-        int which_entry=(n*descA->nt-1)+k;
+        int which_entry=(n*descA->mt)+k;
         char timing_infobuf[64];
         int entrylen=2+4+3+4+1+10+1+6+1;
         sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
@@ -264,20 +233,25 @@ BODY
         for (i = 0; i < tempnn; i++) // clear out C matrix
         {
             ((dplasma_complex64_t *)C)[i] = 0;
-            ((dplasma_complex64_t *)C)[i+1*ldan] = 0;
+            ((dplasma_complex64_t *)C)[i+1*ldcn] = 0;
         }
     }
 
-    for (i = 0; i < tempnn; i++)
+    // note: we go over j in the outer loop to be more friendly to the
+    // column-major storage of A
+    // printf("preprocess n=%d,k=%d:\n", n, k);
+    for (j = 0; j < tempkn; j++)
     {
-        for (j = 0; j < tempkn; j++)
+        for (i = 0; i < tempnn; i++)
         {
-            ((dplasma_complex64_t*)C)[i] += ((dplasma_complex64_t *)A)[i+j*ldan];
-            ((dplasma_complex64_t*)C)[i+1*ldan] +=
-                (((dplasma_complex64_t *)A)[i+j*ldan]) *
-                (((dplasma_complex64_t *)A)[i+j*ldan]);
-            /* printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
-                ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]); */
+            ((dplasma_complex64_t*)C)[i] += ((dplasma_complex64_t *)A)[i+j*ldam];
+            ((dplasma_complex64_t*)C)[i+1*ldcn] +=
+                (((dplasma_complex64_t *)A)[i+j*ldam]) *
+                (((dplasma_complex64_t *)A)[i+j*ldam]);
+            // printf("  n=%d,k=%d,i=%d,j=%d:\n", n, k, i, j);
+            // printf("    A[%d] = %lf\n", i+j*ldam, ((dplasma_complex64_t*)A)[i+j*ldam]);
+            // printf("    C[%d] = %lf\n", i, ((dplasma_complex64_t*)C)[i]);
+            // printf("    C[%d] = %lf\n", i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
         }
     }
 }
@@ -288,39 +262,38 @@ END
  *******************************************************************/
 PCC_preprocess_Ap1(n, k) [profile = off]
   /* Execution Space */
-  n = 0..(descC->nt-1)
+  n = 0..(descA->mt-1)
   k = 0..(descA->nt-1)
 
   /* Locality */
   : descA(n,k)
 
-  READ  A    <- A PCC_preprocess_Ap0(n,k)
+  RW    A    <- A PCC_preprocess_Ap0(n,k)
              -> A zsyrk_pcctest_in_data_A0(n,k)
              -> A zgemm_in_data_A0(n,k) // TODO: this appears to over-give the data by giving to tasks that don't exist
              -> B zgemm_in_data_A1(n,k)
   READ  C    <- C PCC_calc_std(n,n)
-  // CTL   pass <- pass PCC_preprocess_Ap0(n, descA->nt-1)
 
 BODY
 {
     /* set every element in row R to be r<-(r-mean(R))/std(R)/sqrt(len(R)) */
-    // printf("preprocess part 1 n=%d k=%d\n", n, k);
-    int ldan = BLKLDD( descA, n );
-    int tempnn = (n == descA->nt-1) ? descA->n - n*descA->nb : descA->nb;
+    printf("preprocess part 1 n=%d k=%d\n", n, k);
+    int ldam = BLKLDD( descA, m );
+    int ldcn = BLKLDD( descA, n );
+    int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
 
     int i, j;
 
-    for (i = 0; i < tempnn; i++) // TODO: switch loop order (j over i)
+    // it's friendlier to memory locality to have j in the outer loop
+    for (j = 0; j < tempkn; j++)
     {
-        for (j = 0; j < tempkn; j++)
+        for (i = 0; i < tempnn; i++)
         {
             /* r = (r-mean(R)) / std(R) / sqrt(len(R)) */
-            ((dplasma_complex64_t*)A)[i+j*ldan] =
-               ( ((dplasma_complex64_t *)A)[i+j*ldan] - ((dplasma_complex64_t *)C)[i] ) /
-               ( ((dplasma_complex64_t *)C)[i+1*ldan] ) / sqrt( descA->n );
-            /* printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
-                ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]); */
+            ((dplasma_complex64_t*)A)[i+j*ldam] =
+               ( ((dplasma_complex64_t *)A)[i+j*ldam] - ((dplasma_complex64_t *)C)[i] ) /
+               ( ((dplasma_complex64_t *)C)[i+1*ldcn] ) / sqrt( descA->n );
         }
     }
     if (1) // always do this
@@ -330,7 +303,7 @@ BODY
         FILE *ft;
         ft = fopen("timing_data/preprocess_end.txt", "r+");
         int ftd = fileno(ft);
-        int which_entry=(n*descA->nt-1)+k;
+        int which_entry=(n*descA->mt)+k;
         char timing_infobuf[64];
         int entrylen=2+4+3+4+1+10+1+6+1;
         sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
@@ -346,7 +319,7 @@ END
  *******************************************************************/
 zsyrk_pcctest_in_data_A0(n, k) [profile = off]
   /* Execution Space */
-  n = 0..(descC->nt-1)
+  n = 0..(descC->mt-1)
   k = 0..(descA->nt-1)
 
   /* Locality */
@@ -367,7 +340,7 @@ END
 zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_NB(descC, n), CLEAN_MB(descC, m), CLEAN_NB(descA, k)); %} ]
   /* Execution Space */
   n = 0..(descC->mt-2)
-  m = (n+1)..(descC->mt-1)
+  m = (n+1)..(descC->nt-1)
   k = 0..(descA->nt-1)
 
   /* Locality */
@@ -382,6 +355,7 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_NB(descC, n), CLEA
 
 BODY
 {
+    printf("zgemm n=%d,m=%d,k=%d\n",n,m,k);
     if (k == 0)
     {
         FILE *ft;
@@ -410,8 +384,8 @@ BODY
              n, m, k, n, k, A, m, k, B, n, m, C);
     CORE_zgemm(trans, dplasmaTrans, tempnn,
                tempmm, tempkn, alpha,
-               A /* descA(n,k) */, ldan, B /* descA(m,k) */,
-               ldam, zbeta, C /* descC(n,m) */,
+               A /* descA(n,k) */, ldam, B /* descA(m,k) */,
+               ldan, zbeta, C /* descC(n,m) */,
                ldcn );
     if (k == descA->nt-1)
     {
@@ -483,10 +457,11 @@ zsyrk_write_C(n, k) [profile = off]
 
   RW  C    <- (n == k) ? C zsyrk_pcctest(n, descA->nt-1)
            <- (n < k)  ? C zgemm(n, k, descA->nt-1)
-           -> descC(n,k) // I think this write isn't needed. TODO you can remove this.
+           -> descC(n,k) // I think this write isn't needed. TODO check if you can remove this.
 
 BODY
 {
+    printf("output n=%d,k=%d\n", n, k);
     if (1) // always do this
     {
         FILE *ft;
@@ -504,24 +479,6 @@ BODY
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempmm = ((k)==(descC->mt-1)) ? (descC->m-(k*descC->mb)) : descC->mb;
     int ldcn = BLKLDD( descC, n );
-    // printf("n=%d,tempnn=%d\n", n, tempnn);
-    // printf("k=%d,tempmm=%d\n", k, tempmm);
-
-    // // printf("zsyrk write C with n=%d k=%d\n", n, k);
-    // char fname[100];
-    // sprintf(fname, "split_output_data/output_%d_%d.csv", n, k);
-    // // printf("writing to `%s`\n", fname);
-    // f = fopen(fname, "w");
-    // for(i = 0; i < tempnn; i++)
-    // {
-        // for(j = 0; j < tempmm - 1; j++)
-        // {
-            // fprintf(f, "%.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-        // }
-        // fprintf(f, "%.3lf\n", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-    // }
-
-    // fclose(f);
 
     FILE *f;
     int j;
@@ -542,7 +499,6 @@ BODY
 
     for(j = 0; j < tempmm; j++)
     {
-        // printf("n=%d, k=%d, j=%d\n", n, k, j);
         int write_doubles;
 
         // TODO: careful, we aren't guaranteed that all tiles are square
@@ -566,87 +522,9 @@ BODY
         // then just adding descC->nb*k to get which column I'd be on
 
         pwrite(fd, &(((dplasma_complex64_t*)C)[j*ldcn]), write_doubles*8, file_offset);
-        // int i;
-        // for(i = 0; i < write_doubles; i++)
-        // {
-            // printf("C[%d,%d]=%+0.3lf ", i, j, ((dplasma_complex64_t*)C)[i+j*ldcn]);
-        // }
-        // printf("\n");
     }
 
     fclose(f);
-
-
-    // f = fopen("output_data/PCC_output.csv", "r+");
-    // fd = fileno(f);
-
-    // // one "line" is 7 times the tilesize
-    // // +0.000,-0.876,+0.987,-0.111,...
-    // // 1234567123456712345671234567
-    // char *s_tofile;
-    // s_tofile = malloc(7*tempnn+1); // one more for string terminator
-
-
-    // // now, we'll be getting the UPPER triangle with the tiles we have,
-    // // but I'll be writing it TRANSPOSED to the LOWER triangle because
-    // // that's easier with a file
-    // // [[i=0,j=0], [i=0,j=1],
-    // //  [i=1,j=0], [i=1,j=1]]
-    // // And note: dplasma is column-major, so just iterating through i gets you
-    // // the column, but we'll write it as a row
-
-    // for(j = 0; j < tempmm; j++)
-    // {
-    //     // printf("n=%d, k=%d, j=%d\n", n, k, j);
-    //     s_tofile[0] = '\0';
-
-    //     if(n != k)
-    //     {
-    //         // TODO: careful, we aren't guaranteed that all tiles are square
-    //         // then write everything
-    //         for(i = 0; i < tempnn-1; i++)
-    //         {
-    //             sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-    //         }
-    //     }
-    //     else
-    //     {
-    //         // n == k, so we only write up to the diagonal, where i == j
-    //         for(i = 0; i < j; i++)
-    //         {
-    //             sprintf(s_tofile+7*i, "%+.3lf,", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-    //         }
-    //     }
-    //     // last one (we intentionally used bounds minus 1 up above)
-    //     sprintf(s_tofile+7*i, "%+.3lf", ((dplasma_complex64_t*)C)[i+j*ldcn]);
-    //     if (n == k)
-    //     {
-    //         sprintf(s_tofile+7*i+6, "\n");
-    //     }
-    //     else
-    //     {
-    //         sprintf(s_tofile+7*i+6, ",");
-    //     }
-    //     i++;
-
-    //     long int which_col = (descC->nb*k+j); // this is which col in C
-    //     // descC->nb*k gives me which col I started on, then add j to
-    //     // get current col (would be column in the tile, but remember
-    //     // we transposed) and want this to be a row in the file
-
-    //     file_offset = 7*( (((which_col)*(which_col+1))/2) + descC->mb*n);
-    //     // using the triangle (n)(n+1)/2 to get offset up to my row,
-    //     // then just adding descC->nb*k to get which column I'd be on
-
-    //     // printf("writing of length %d to offset entry %ld\n", i, file_offset/7);
-
-    //     pwrite(fd, s_tofile, 7*i, file_offset);
-    // }
-
-    // free(s_tofile);
-
-    // fclose(f);
-
 
 
     if (1) // always do this
@@ -706,35 +584,24 @@ PCC_calc_std(n, k) [profile = off]
 BODY
 {
     /* take the sum of squares, use the sum, and calculate standard deviation*/
-    // printf("calc std n=%d k=%d\n", n, k);
-    int ldan = BLKLDD( descA, n );
-    int tempnn = (n == descA->nt-1) ? descA->n - n*descA->nb : descA->nb;
-    // int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
+    int ldcn = BLKLDD( descC, n );
+    int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
 
     int i;
-    // print loop
-    // for(i = 0; i < tempnn*0 /* x0 for commenting it out */; i++)
-    // {
-        // printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
-         // ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]);
-    // }
     // calculate std
-    printf("n is %d here", descA->n);
+    printf("calculate std for n=%d,%d\n",n,n);
     for(i = 0; i < tempnn; i++)
     {
         // get the expectation values
         ((dplasma_complex64_t *)C)[i] = ((dplasma_complex64_t *)C)[i]/descA->n;
-        ((dplasma_complex64_t *)C)[i+1*ldan] = ((dplasma_complex64_t *)C)[i+ldan]/descA->n;
+        ((dplasma_complex64_t *)C)[i+1*ldcn] = ((dplasma_complex64_t *)C)[i+ldcn]/descA->n;
+        // printf("E(x) here:   C[%d]=%lf\n",i, ((dplasma_complex64_t*)C)[i]);
+        // printf("E(x^2) here: C[%d]=%lf\n",i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
         // std = sqrt(E(a^2) - E(a)^2)
-        ((dplasma_complex64_t *)C)[i+1*ldan] =
-            sqrt(((dplasma_complex64_t *)C)[i+1*ldan] -
+        ((dplasma_complex64_t *)C)[i+1*ldcn] =
+            sqrt(((dplasma_complex64_t *)C)[i+1*ldcn] -
             ((dplasma_complex64_t *)C)[i] * ((dplasma_complex64_t *)C)[i]);
+        // printf("stdev here:  C[%d]=%lf\n",i+ldcn, ((dplasma_complex64_t*)C)[i+ldcn]);
     }
-    // print loop
-    // for(i = 0; i < tempnn*1; i++)
-    // {
-        // printf("(C[%d],C[%d])=(%lf,%lf)\n", i, i+ldan,
-         // ((dplasma_complex64_t *)C)[i], ((dplasma_complex64_t *)C)[i+ldan]);
-    // }
 }
 END

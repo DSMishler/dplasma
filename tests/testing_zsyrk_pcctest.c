@@ -92,7 +92,7 @@ int main(int argc, char ** argv)
 
         PASTE_CODE_ALLOCATE_MATRIX(dcA, 1,
             parsec_matrix_block_cyclic, (&dcA, PARSEC_MATRIX_COMPLEX_DOUBLE, PARSEC_MATRIX_TILE,
-                                   rank, MB, NB, LDA, An, 0, 0,
+                                   rank, MB, NB, Am, An, 0, 0,
                                    Am, An, P, nodes/P, KP, KQ, IP, JQ));
 
         PASTE_CODE_ALLOCATE_MATRIX(dcC, 1,
@@ -113,10 +113,11 @@ int main(int argc, char ** argv)
             // printf("ln: %d\n", pdcA->ln);
             // return;
         // }
+        /* we don't need to generate the matrix because we will read it in later */
+        // TODO: do we need this?
         dplasma_zplrnt( parsec, 0, (parsec_tiled_matrix_t *)&dcA,  Aseed);
         // printf("generated A! Now C...\n");
-        // matrix_stats((parsec_tiled_matrix_t *)&dcA);
-        // matrix_stats((parsec_tiled_matrix_t *)&dcC);
+        /* same for C, since we'll write to it */
         dplasma_zplgsy( parsec, 0., uplo, (parsec_tiled_matrix_t *)&dcC, Cseed);
         if(loud > 2) printf("Done\n");
         // printf("matrices up! Enqueue-ing kernel!\n");
