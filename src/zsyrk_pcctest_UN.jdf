@@ -10,7 +10,6 @@ extern "C" %{
 #include "dplasmajdf.h"
 #include "parsec/data_dist/matrix/matrix.h"
 #include <math.h>
-#include <sys/time.h>
 
 %}
 
@@ -40,20 +39,6 @@ zsyrk_pcctest(n, k) [ flops = inline_c %{ return FLOPS_ZSYRK(CLEAN_NB(descC, n),
 
 BODY
 {
-    if (k == 0)
-    {
-        FILE *ft;
-        ft = fopen("timing_data/compute_begin.txt", "r+");
-        int ftd = fileno(ft);
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        int which_entry=((n*(n+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,m=%04d:%010ld.%06ld\n", n, n, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n-(k*descA->nb)) : descA->nb;
     int ldam = BLKLDD( descA, m );
@@ -67,20 +52,6 @@ BODY
                alpha, A /* descA(n,k) */, ldam,
                zbeta, C /* descC(n,n) */, ldcn );
     // ((dplasma_complex64_t *)C)[0] = 2.0; // signal of victory
-    if (k == descA->nt-1)
-    {
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        FILE *ft;
-        ft = fopen("timing_data/compute_end.txt", "r+");
-        int ftd = fileno(ft);
-        int which_entry=((n*(n+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,m=%04d:%010ld.%06ld\n", n, n, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
 }
 END
 
@@ -108,22 +79,6 @@ RW A <- descA(n,k)
 
 BODY
 {
-    if (1) // always do this
-    {
-        FILE *ft;
-        ft = fopen("timing_data/input_begin.txt", "r+");
-        int ftd = fileno(ft);
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        int which_entry=(n*descA->mt)+k;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-
-    }
-
     int ldam = BLKLDD( descA, m );
     int tempnn = (n == descA->mt-1) ? descA->m - n*descA->mb : descA->mb;
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
@@ -151,21 +106,6 @@ BODY
         pread(fd, &(((dplasma_complex64_t*)A)[j*ldam]), tempnn*8, read_offset);
     }
     fclose(f);
-
-    if (1) // always do this
-    {
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        FILE *ft;
-        ft = fopen("timing_data/input_end.txt", "r+");
-        int ftd = fileno(ft);
-        int which_entry=(n*descA->mt)+k;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
 }
 END
 
@@ -198,20 +138,6 @@ BODY
     int tempkn = (k == descA->nt-1) ? descA->n - k*descA->nb : descA->nb;
 
     int i, j;
-    if (1) //always do this, don't just do when k==0
-    {
-        FILE *ft;
-        ft = fopen("timing_data/preprocess_begin.txt", "r+");
-        int ftd = fileno(ft);
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        int which_entry=(n*descA->mt)+k;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
 
     if (k == 0)
     {
@@ -275,20 +201,6 @@ BODY
                ( ((dplasma_complex64_t *)C)[i+1*ldcn] ) / sqrt( descA->n );
         }
     }
-    if (1) // always do this
-    {
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        FILE *ft;
-        ft = fopen("timing_data/preprocess_end.txt", "r+");
-        int ftd = fileno(ft);
-        int which_entry=(n*descA->mt)+k;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
 }
 END
 
@@ -334,20 +246,6 @@ zgemm(n, m, k) [ flops = inline_c %{ return FLOPS_ZGEMM(CLEAN_NB(descC, n), CLEA
 
 BODY
 {
-    if (k == 0)
-    {
-        FILE *ft;
-        ft = fopen("timing_data/compute_begin.txt", "r+");
-        int ftd = fileno(ft);
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        int which_entry=((m*(m+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,m=%04d:%010ld.%06ld\n", n, m, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempmm = ((m)==(descC->mt-1)) ? (descC->m-(m*descC->mb)) : descC->mb;
     int tempkn = (k==(descA->nt-1)) ? (descA->n-(k*descA->nb)) : descA->nb;
@@ -364,20 +262,6 @@ BODY
                A /* descA(n,k) */, ldam, B /* descA(m,k) */,
                ldan, zbeta, C /* descC(n,m) */,
                ldcn );
-    if (k == descA->nt-1)
-    {
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        FILE *ft;
-        ft = fopen("timing_data/compute_end.txt", "r+");
-        int ftd = fileno(ft);
-        int which_entry=((m*(m+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,m=%04d:%010ld.%06ld\n", n, m, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
 }
 END
 
@@ -438,20 +322,6 @@ zsyrk_write_C(n, k) [profile = off]
 
 BODY
 {
-    if (1) // always do this
-    {
-        FILE *ft;
-        ft = fopen("timing_data/output_begin.txt", "r+");
-        int ftd = fileno(ft);
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        int which_entry=((k*(k+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
     int tempnn = (n==(descC->nt-1)) ? (descC->n-(n*descC->nb)) : descC->nb;
     int tempmm = ((k)==(descC->mt-1)) ? (descC->m-(k*descC->mb)) : descC->mb;
     int ldcn = BLKLDD( descC, n );
@@ -501,23 +371,6 @@ BODY
     }
 
     fclose(f);
-
-
-    if (1) // always do this
-    {
-        struct timeval t;
-        gettimeofday(&t, NULL);
-        FILE *ft;
-        ft = fopen("timing_data/output_end.txt", "r+");
-        int ftd = fileno(ft);
-        int which_entry=((k*(k+1))/2)+n;
-        char timing_infobuf[64];
-        int entrylen=2+4+3+4+1+10+1+6+1;
-        sprintf(timing_infobuf, "n=%04d,k=%04d:%010ld.%06ld\n", n, k, t.tv_sec, t.tv_usec);
-        pwrite(ftd, timing_infobuf, entrylen, which_entry*entrylen);
-        fclose(ft);
-    }
-
 }
 END
 

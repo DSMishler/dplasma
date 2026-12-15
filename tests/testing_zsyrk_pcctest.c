@@ -38,28 +38,6 @@ int main(int argc, char ** argv)
     // create the output file now
     FILE *f = fopen("PCC_output.bytes", "w");
     fclose(f);
-    // and timing files
-    f = fopen("timing_data/compute_begin.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/preread_begin.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/input_begin.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/output_begin.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/preprocess_begin.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/compute_end.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/preread_end.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/input_end.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/output_end.txt", "w");
-    fclose(f);
-    f = fopen("timing_data/preprocess_end.txt", "w");
-    fclose(f);
-
 
     /* Initialize PaRSEC */
     parsec = setup_parsec(argc, argv, iparam);
